@@ -1,0 +1,4 @@
+# 只提供前端扩展，不注册任何节点
+WEB_DIRECTORY = "./web"
+NODE_CLASS_MAPPINGS = {}
+NODE_DISPLAY_NAME_MAPPINGS = {}

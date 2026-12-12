@@ -1,0 +1,30 @@
+/* ==========================================================================
+   ComfyUI user.css —— 画布背景图 + 85% 纯黑遮罩
+   --------------------------------------------------------------------------
+   这里只负责「背景图压暗」，网格交给 canvas_grid 扩展去画
+   （网格必须在画布坐标系里才能随缩放平移、对齐吸附网格，CSS 做不到）。
+
+   叠放顺序：
+       ① 网格      ← canvas 像素，由 canvas_grid 扩展绘制，随画布缩放
+       ② 节点/连线 ← canvas 像素
+       ③ 85% 黑遮罩 ← 本文件
+       ④ 背景图    ← 本文件（ComfyUI 的 --bg-img 变量）
+
+   放置位置（按你的版本二选一）：
+       · 新版前端：ComfyUI/user/default/user.css
+       · 旧版前端：ComfyUI/web/user.css
+   ========================================================================== */
+
+:root {
+  /* 遮罩：纯黑 + 85% 不透明度（想浅一点就改 0.85） */
+  --canvas-bg-mask: rgba(0, 0, 0, 0.85);
+}
+
+#graph-canvas {
+  background-image:
+    linear-gradient(var(--canvas-bg-mask), var(--canvas-bg-mask)),
+    var(--bg-img) !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+}
