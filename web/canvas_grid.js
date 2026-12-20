@@ -21,8 +21,12 @@ import { app } from "../../scripts/app.js";
  */
 
 // 网格线基础颜色与不透明度（100% 可见度时的值）
-const GRID_BASE_ALPHA = 0.055; // 细网格线
-const GRID_MAJOR_BASE_ALPHA = 0.1; // 每 5 格的亮线
+// 网格线基础颜色与不透明度（100% 可见度时的值；50% 即旧版默认观感：细线 0.055 / 亮线 0.10）
+const GRID_BASE_ALPHA = 0.11; // 细网格线
+const GRID_MAJOR_BASE_ALPHA = 0.2; // 每 5 格的亮线
+const GRID_VISIBILITY_MIN = 0;
+const GRID_VISIBILITY_MAX = 200; // 上限提高到 200%，50% 为默认观感
+const GRID_VISIBILITY_DEFAULT = 50;
 const MAJOR_EVERY = 5; // 每几格加一条亮线
 const MIN_SCREEN_STEP = 7; // 屏幕上每格小于这个像素就逐级放大，避免糊成一片
 
@@ -103,7 +107,7 @@ const SETTING_IDS = {
 };
 
 const SETTING_DEFAULTS = {
-  gridVisibility: 100, // 网格可见度百分比 0-100
+  gridVisibility: GRID_VISIBILITY_DEFAULT, // 网格可见度百分比 0-200
   enabled: true,
   color: "000000", // 十六进制，不带 #（ComfyUI color 类型设置的存储格式）
   opacity: 85, // 遮罩不透明度百分比 0-100
@@ -151,17 +155,24 @@ function parseHexColor(input) {
   return [0, 0, 0];
 }
 
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, Number.isFinite(n) ? n : 0));
+}
+
 function clamp01(n) {
-  return Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));
+  return clamp(n, 0, 1);
 }
 
 /** 按当前可见度换算网格线颜色，结果按可见度缓存，避免每帧拼字符串 */
 let gridColorCache = { vis: null, line: "", major: "" };
 function getGridColors() {
   const raw = Number(readSetting("gridVisibility"));
-  const vis = clamp01(
-    (Number.isFinite(raw) ? raw : SETTING_DEFAULTS.gridVisibility) / 100
+  const pct = clamp(
+    Number.isFinite(raw) ? raw : GRID_VISIBILITY_DEFAULT,
+    GRID_VISIBILITY_MIN,
+    GRID_VISIBILITY_MAX
   );
+  const vis = pct / 100;
   if (gridColorCache.vis !== vis) {
     gridColorCache = {
       vis,
@@ -251,8 +262,13 @@ function registerSettings() {
       category: [CATEGORY_ROOT, "网格", "可见度"],
       type: "slider",
       defaultValue: SETTING_DEFAULTS.gridVisibility,
-      attrs: { min: 0, max: 100, step: 1 },
-      tooltip: "调整网格线的明显程度，100 为默认亮度，0 为隐藏网格。",
+      attrs: {
+        min: GRID_VISIBILITY_MIN,
+        max: GRID_VISIBILITY_MAX,
+        step: 1,
+      },
+      tooltip:
+        "调整网格线的明显程度：50 为默认观感，上限 200，0 为隐藏网格。",
       onChange: onSettingChanged,
     });
 
