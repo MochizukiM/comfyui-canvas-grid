@@ -1,6 +1,6 @@
 # ComfyUI Canvas Grid
 
-给 ComfyUI 画布加一层**真正的网格**：随画布缩放、平移，并与 `Snap to grid size`（吸附网格）严格对齐。
+给 ComfyUI 画布加一层**真正的网格**：随画布缩放、平移，并与 `Snap to grid size`（吸附网格）严格对齐。同时内置**背景图压暗遮罩**，颜色和不透明度可在设置面板里直接调。
 
 ComfyUI 新版前端把背景图放进了 CSS 背景层，网格一旦用 CSS 画就固定在屏幕上，缩放平移时和节点对不上，没法用来定位节点。这个扩展把网格画进 canvas 坐标系（`LGraphCanvas.onDrawBackground` 钩子），所以：
 
@@ -10,13 +10,11 @@ ComfyUI 新版前端把背景图放进了 CSS 背景层，网格一旦用 CSS �
 - 线宽恒定为 1 屏幕像素，缩放到任何倍数都不糊
 - 缩小到每格不足 7px 时自动按 2 倍跳格，避免密成一片
 
-配合附带的 `user.css.example`，还能给画布背景图压一层 85% 纯黑遮罩，让节点在花哨壁纸上依然清晰。
-
 ## 安装
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/<your-name>/comfyui-canvas-grid.git
+git clone https://github.com/MochizukiM/comfyui-canvas-grid.git
 ```
 
 或者直接把这个仓库的文件复制到 `ComfyUI/custom_nodes/comfyui-canvas-grid/`，目录结构必须是：
@@ -30,18 +28,25 @@ ComfyUI/custom_nodes/comfyui-canvas-grid/
 
 然后**完全重启 ComfyUI**（不是只刷新页面），再刷新浏览器。
 
-## 可选：背景图压暗遮罩
+## 设置项：背景图遮罩
 
-把 `user.css.example` 的内容追加到你的 `user.css`：
+遮罩已经内置在扩展里，**不需要再改 `user.css`**。在 ComfyUI 的 **设置（齿轮）→ Canvas Grid → Mask** 里可以调整：
 
-- 新版前端：`ComfyUI/user/default/user.css`
-- 旧版前端：`ComfyUI/web/user.css`
+| 设置项 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| Enable wallpaper mask | 开关 | 开 | 关闭后恢复画布原始背景图 |
+| Mask color | 颜色 | `000000`（纯黑） | 遮罩颜色，十六进制 |
+| Mask opacity (%) | 滑块 0–100 | `85` | 遮罩不透明度，0 为完全透明 |
 
-它会在画布背景图上盖一层 85% 纯黑（`--canvas-bg-mask`），网格由本扩展画在这层遮罩之上，所以不会被压暗。
+修改后立即生效，无需刷新页面。
+
+遮罩叠在画布背景图之上、网格和节点之下，所以只压暗壁纸，不会影响节点和网格的亮度。如果画布没有设置背景图，遮罩会自动跳过，不会把纯色画布压暗。
+
+> 旧版 `user.css.example` 里的遮罩规则已不再需要；如果你的 `user.css` 里还留着 `--canvas-bg-mask` 那段，可以删掉，留着也不会冲突（设置里的开关可以覆盖它）。
 
 ## 调参
 
-都在 `web/canvas_grid.js` 顶部：
+网格样式常量在 `web/canvas_grid.js` 顶部：
 
 | 常量 | 作用 | 默认 |
 | --- | --- | --- |
@@ -49,8 +54,6 @@ ComfyUI/custom_nodes/comfyui-canvas-grid/
 | `GRID_LINE_MAJOR` | 每 5 格的亮线颜色 | `rgba(255, 255, 255, 0.10)` |
 | `MAJOR_EVERY` | 每几格画一条亮线 | `5` |
 | `MIN_SCREEN_STEP` | 屏幕上每格低于多少像素就跳格 | `7` |
-
-遮罩浓度在 `user.css` 的 `--canvas-bg-mask`。
 
 ## 原理
 
@@ -62,11 +65,20 @@ ComfyUI/custom_nodes/comfyui-canvas-grid/
 
 调用时 `ctx` 已经应用了画布的平移缩放矩阵，`visible_area` 是图坐标下的可视区域，所以按图坐标画线即可自然获得缩放、平移和吸附对齐。
 
+遮罩则是往 `<head>` 注入一条 `#graph-canvas` 的背景规则：
+
+```css
+background-image: linear-gradient(rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0.85)), var(--bg-img);
+```
+
+`#graph-canvas` 自身的 CSS 背景层位于 canvas 像素（网格、连线、节点）之下，因此遮罩只压暗背景图。
+
 ## 兼容性
 
 - 在 ComfyUI 新版前端（`#graph-canvas` + `--bg-img` 背景图机制，前端 ≥ 1.20.4）上开发验证
 - 网格部分不依赖背景图，纯色画布下同样可用
 - 遮罩部分依赖 ComfyUI 的 `--bg-img` 变量，没设背景图时不会生效
+- `Mask color` 使用设置面板的 `color` 类型；很旧的前端若不支持会退化成文本框，直接填十六进制色值即可
 
 ## License
 
