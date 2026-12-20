@@ -9,16 +9,20 @@ import { app } from "../../scripts/app.js";
  *    且调用时 ctx 已经应用了画布的平移缩放矩阵，所以直接按图坐标画线即可，
  *    网格天然跟节点同步缩放、跟吸附位置对齐，并且位于背景图/遮罩之上、节点之下。
  *
- * 2. 背景图遮罩：在画布背景图之上叠一层纯色半透明遮罩，颜色和不透明度可在
- *    ComfyUI 设置面板里调整（设置 → Canvas Grid → Mask）。
+ * 2. 背景图遮罩：在画布背景图之上叠一层纯色半透明遮罩，颜色、不透明度和开关
+ *    可在 ComfyUI 设置面板里调整（设置 → 画布网格 → 遮罩）。
  *    实现方式是往 <head> 注入一条 #graph-canvas 的背景规则：
  *      background-image: linear-gradient(遮罩), var(--bg-img)
  *    canvas 元素自身的 CSS 背景层位于 canvas 像素（网格、连线、节点）之下，
  *    所以遮罩只会压暗背景图，不会影响节点和网格的亮度。
+ *
+ * 3. 网格可见度：可在设置面板里调整（设置 → 画布网格 → 网格 → 可见度），
+ *    以百分比缩放网格线的不透明度，0 即隐藏网格。
  */
 
-const GRID_LINE = "rgba(255, 255, 255, 0.055)"; // 细网格线
-const GRID_LINE_MAJOR = "rgba(255, 255, 255, 0.10)"; // 每 5 格的亮线
+// 网格线基础颜色与不透明度（100% 可见度时的值）
+const GRID_BASE_ALPHA = 0.055; // 细网格线
+const GRID_MAJOR_BASE_ALPHA = 0.1; // 每 5 格的亮线
 const MAJOR_EVERY = 5; // 每几格加一条亮线
 const MIN_SCREEN_STEP = 7; // 屏幕上每格小于这个像素就逐级放大，避免糊成一片
 
@@ -40,6 +44,10 @@ function drawGrid(canvas, ctx, area) {
   const x2 = x1 + w;
   const y2 = y1 + h;
 
+  // 网格线颜色按「可见度」设置实时换算；0 时直接不画
+  const { vis, line, major: majorColor } = getGridColors();
+  if (vis <= 0) return;
+
   // 基础格 = 吸附网格大小；屏幕太密时按 2 的倍数放大
   const base = getGridSize();
   let step = base;
@@ -52,7 +60,7 @@ function drawGrid(canvas, ctx, area) {
   ctx.lineWidth = 1 / scale; // 线宽恒定为 1 屏幕像素
 
   // 细网格
-  ctx.strokeStyle = GRID_LINE;
+  ctx.strokeStyle = line;
   ctx.beginPath();
   for (let x = startX; x <= x2; x += step) {
     ctx.moveTo(x, y1);
@@ -69,7 +77,7 @@ function drawGrid(canvas, ctx, area) {
   if (major * scale >= MIN_SCREEN_STEP * 2) {
     const mx = Math.floor(x1 / major) * major;
     const my = Math.floor(y1 / major) * major;
-    ctx.strokeStyle = GRID_LINE_MAJOR;
+    ctx.strokeStyle = majorColor;
     ctx.beginPath();
     for (let x = mx; x <= x2; x += major) {
       ctx.moveTo(x, y1);
@@ -85,37 +93,41 @@ function drawGrid(canvas, ctx, area) {
   ctx.restore();
 }
 
-/* ============================ 背景图遮罩设置 ============================ */
+/* ============================== 设置项 ============================== */
 
 const SETTING_IDS = {
+  gridVisibility: "CanvasGrid.Grid.Visibility",
   enabled: "CanvasGrid.Mask.Enabled",
   color: "CanvasGrid.Mask.Color",
   opacity: "CanvasGrid.Mask.Opacity",
 };
 
-const MASK_DEFAULTS = {
+const SETTING_DEFAULTS = {
+  gridVisibility: 100, // 网格可见度百分比 0-100
   enabled: true,
   color: "000000", // 十六进制，不带 #（ComfyUI color 类型设置的存储格式）
-  opacity: 85, // 百分比 0-100
+  opacity: 85, // 遮罩不透明度百分比 0-100
 };
+
+const CATEGORY_ROOT = "画布网格";
 
 const STYLE_ID = "canvas-grid-mask-style";
 const SYNC_INTERVAL = 400; // 毫秒：兜底轮询的最小间隔，防止设置变更回调缺失时不同步
 
-let maskSettingRefs = {};
-let maskSettingsRegistered = false;
+let settingRefs = {};
+let settingsRegistered = false;
 let lastMaskCss = null;
 let lastSyncTime = 0;
 
-function readMaskSetting(key) {
-  const fallback = MASK_DEFAULTS[key];
+function readSetting(key) {
+  const fallback = SETTING_DEFAULTS[key];
   try {
     const v = app?.ui?.settings?.getSettingValue?.(SETTING_IDS[key]);
     if (v !== undefined && v !== null) return v;
   } catch (e) {
     /* ignore */
   }
-  const ref = maskSettingRefs[key];
+  const ref = settingRefs[key];
   if (ref && typeof ref === "object" && "value" in ref) return ref.value;
   return fallback;
 }
@@ -143,6 +155,23 @@ function clamp01(n) {
   return Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));
 }
 
+/** 按当前可见度换算网格线颜色，结果按可见度缓存，避免每帧拼字符串 */
+let gridColorCache = { vis: null, line: "", major: "" };
+function getGridColors() {
+  const raw = Number(readSetting("gridVisibility"));
+  const vis = clamp01(
+    (Number.isFinite(raw) ? raw : SETTING_DEFAULTS.gridVisibility) / 100
+  );
+  if (gridColorCache.vis !== vis) {
+    gridColorCache = {
+      vis,
+      line: `rgba(255, 255, 255, ${+(GRID_BASE_ALPHA * vis).toFixed(4)})`,
+      major: `rgba(255, 255, 255, ${+(GRID_MAJOR_BASE_ALPHA * vis).toFixed(4)})`,
+    };
+  }
+  return gridColorCache;
+}
+
 /**
  * 根据当前设置同步遮罩样式。
  * force = true 时忽略节流（设置变更回调、启动时调用）。
@@ -154,11 +183,11 @@ function syncMask(force = false) {
   if (!force && now - lastSyncTime < SYNC_INTERVAL) return;
   lastSyncTime = now;
 
-  const enabled = !!readMaskSetting("enabled");
-  const [r, g, b] = parseHexColor(readMaskSetting("color"));
-  const rawOpacity = Number(readMaskSetting("opacity"));
+  const enabled = !!readSetting("enabled");
+  const [r, g, b] = parseHexColor(readSetting("color"));
+  const rawOpacity = Number(readSetting("opacity"));
   const opacity = clamp01(
-    (Number.isFinite(rawOpacity) ? rawOpacity : MASK_DEFAULTS.opacity) / 100
+    (Number.isFinite(rawOpacity) ? rawOpacity : SETTING_DEFAULTS.opacity) / 100
   );
 
   const common =
@@ -200,52 +229,72 @@ function syncMask(force = false) {
   styleEl.textContent = css;
 }
 
-function registerMaskSettings() {
+/** 任意设置变更后：立即同步遮罩并重绘画布（网格可见度变化需要重绘才生效） */
+function onSettingChanged() {
+  syncMask(true);
+  try {
+    app?.canvas?.setDirty?.(true, true);
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+function registerSettings() {
   const settings = app?.ui?.settings;
-  if (!settings || maskSettingsRegistered) return;
-  maskSettingsRegistered = true;
+  if (!settings || settingsRegistered) return;
+  settingsRegistered = true;
 
   try {
-    maskSettingRefs.enabled = settings.addSetting({
-      id: SETTING_IDS.enabled,
-      name: "Enable wallpaper mask",
-      category: ["Canvas Grid", "Mask", "Enable"],
-      type: "boolean",
-      defaultValue: MASK_DEFAULTS.enabled,
-      tooltip:
-        "Dim the canvas background image so nodes stay readable. The grid is drawn above the mask and is not affected.",
-      onChange: () => syncMask(true),
-    });
-
-    maskSettingRefs.color = settings.addSetting({
-      id: SETTING_IDS.color,
-      name: "Mask color",
-      category: ["Canvas Grid", "Mask", "Color"],
-      type: "color",
-      defaultValue: MASK_DEFAULTS.color,
-      tooltip: "Mask layer color in hex, e.g. 000000 for pure black.",
-      onChange: () => syncMask(true),
-    });
-
-    maskSettingRefs.opacity = settings.addSetting({
-      id: SETTING_IDS.opacity,
-      name: "Mask opacity (%)",
-      category: ["Canvas Grid", "Mask", "Opacity"],
+    settingRefs.gridVisibility = settings.addSetting({
+      id: SETTING_IDS.gridVisibility,
+      name: "网格可见度（%）",
+      category: [CATEGORY_ROOT, "网格", "可见度"],
       type: "slider",
-      defaultValue: MASK_DEFAULTS.opacity,
+      defaultValue: SETTING_DEFAULTS.gridVisibility,
       attrs: { min: 0, max: 100, step: 1 },
-      tooltip: "0 = no mask, 100 = fully opaque.",
-      onChange: () => syncMask(true),
+      tooltip: "调整网格线的明显程度，100 为默认亮度，0 为隐藏网格。",
+      onChange: onSettingChanged,
+    });
+
+    settingRefs.enabled = settings.addSetting({
+      id: SETTING_IDS.enabled,
+      name: "启用背景遮罩",
+      category: [CATEGORY_ROOT, "遮罩", "启用"],
+      type: "boolean",
+      defaultValue: SETTING_DEFAULTS.enabled,
+      tooltip: "压暗画布背景图，让节点更清晰。网格画在遮罩之上，不受影响。",
+      onChange: onSettingChanged,
+    });
+
+    settingRefs.color = settings.addSetting({
+      id: SETTING_IDS.color,
+      name: "遮罩颜色",
+      category: [CATEGORY_ROOT, "遮罩", "颜色"],
+      type: "color",
+      defaultValue: SETTING_DEFAULTS.color,
+      tooltip: "遮罩层的颜色，十六进制色值，例如 000000 为纯黑。",
+      onChange: onSettingChanged,
+    });
+
+    settingRefs.opacity = settings.addSetting({
+      id: SETTING_IDS.opacity,
+      name: "遮罩不透明度（%）",
+      category: [CATEGORY_ROOT, "遮罩", "不透明度"],
+      type: "slider",
+      defaultValue: SETTING_DEFAULTS.opacity,
+      attrs: { min: 0, max: 100, step: 1 },
+      tooltip: "0 为完全透明（无遮罩），100 为完全不透明。",
+      onChange: onSettingChanged,
     });
   } catch (e) {
-    console.warn("[CanvasGrid] failed to register mask settings:", e);
+    console.warn("[CanvasGrid] 注册设置项失败：", e);
   }
 }
 
 app.registerExtension({
   name: "User.CanvasGrid",
   async setup() {
-    registerMaskSettings();
+    registerSettings();
     syncMask(true);
 
     const canvas = app.canvas;
